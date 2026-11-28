@@ -309,3 +309,39 @@ class CompetitionAPITest(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(self.competition.starred_by.filter(pk=self.visitor.pk).exists())
         self.assertEqual(self.competition.starred_by.count(), 1)
+
+
+class MobileAuthenticationTest(APITestCase):
+    def test_token_lifecycle_for_both_resources(self):
+        user = User.objects.create_superuser(username="mobile-owner", password="test-password")
+        login_url = reverse("api:api_token_auth")
+        logout_url = reverse("api:api_logout")
+        credentials = {"username": user.username, "password": "test-password"}
+        self.assertEqual(self.client.post(login_url, {**credentials, "password": "wrong"}).status_code, 400)
+        token = self.client.post(login_url, credentials, format="json").data["token"]
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token}")
+
+        payloads = {
+            "experience": {"category": "research", "stage": "university"},
+            "competition": {
+                "organizer": "University", "competition_type": "hackathon",
+                "competition_date": "2026-11-24", "achievement": "Finalist",
+                "participation_type": "group",
+            },
+        }
+        for resource, fields in payloads.items():
+            with self.subTest(resource=resource):
+                url = reverse(f"api:{resource}-list")
+                response = self.client.post(url, {
+                    "title": "Campus event", "description": "Organized a campus event.", **fields,
+                }, format="json")
+                self.assertEqual(response.status_code, 201, response.data)
+                self.assertEqual(self.client.get(url).data[0]["id"], response.data["id"])
+
+        response = self.client.post(logout_url)
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.content, b"")
+        self.assertEqual(self.client.post(logout_url).status_code, 401)
+        self.assertNotEqual(self.client.get(url).status_code, 200)
+        self.client.credentials()
+        self.assertEqual(self.client.get(url).status_code, 200)
